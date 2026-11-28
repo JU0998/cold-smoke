@@ -361,7 +361,9 @@ const Course = ((vn1, vn2, h2U) => {
     }
     // boulders, capped with snow: most along the edges of the run, some out on it (never down its middle). The uphill side is long and
     // rounded, so a skier who rides onto one is lifted off it, not stopped; the sides and the downhill face are steep, and that is where
-    // the rock shows
+    // the rock shows.
+    // (2026-11-28, owner: Chapter 1 / Mount Cold Smoke replaces all rocks with jumpable snow bumps of varied sizes, plus extra playful bumps)
+    const ch1Bumps = C.seed === HOME;
     if (R > 0.01) {
       const n = Math.floor(R * (seg.len / 110) * (0.6 + 0.8 * r()));
       for (let i = 0; i < n; i++) {
@@ -370,12 +372,41 @@ const Course = ((vn1, vn2, h2U) => {
         let u = side * (edge ? p.hw * (0.66 + 0.3 * r()) : p.hw * (0.36 + 0.32 * r()));
         for (let j = 0; j < g; j++) {
           const rad = 1.2 + 1.8 * r(), h = (0.5 + 0.9 * r()) * (C.lv === 'c' ? 1.3 : 1) * Math.min(1, rad / 1.6);
-          // (fewer than were first laid out, and almost none out on the run: every other group along the edges is left out, and of those out
-          // on the run only a third on 野雪. The draws are all still made, so everything laid out after them stays where it was. Along the
-          // edges they are not rock at all but mounds of firm, wind-packed snow, the stuff moguls are made of: f.snow, no rock shows)
           const keep = edge ? (i & 1) === 0 : C.lv === 'c' && i % 3 === 0;
-          if (keep && !busy(sc - rad - 6, sc + rad + 6, u, rad + 3)) addFeat({ s: sc - 2.2 * rad, len: 3.4 * rad, cs: sc, u, rad, h: edge ? h * 0.75 : h, kind: 'rock', snow: edge });
+          if (keep && !busy(sc - rad - 6, sc + rad + 6, u, rad + 3)) {
+            if (ch1Bumps) {
+              const bLen = clamp(rad * 3.8 + 2.5, 5.5, 13.0), bWid = clamp(rad * 2.6 + 2.2, 4.5, 9.5), bH = clamp(h * 1.15, 0.55, 1.45);
+              const bYaw = edge ? -Math.sign(u || 1) * (0.10 + 0.14 * (rad % 1)) : 0;
+              addFeat({ s: sc - bLen * 0.7, u, len: bLen, wid: bWid, h: bH, yaw: bYaw, kind: 'kicker', sz: 'bump' });
+            } else {
+              addFeat({ s: sc - 2.2 * rad, len: 3.4 * rad, cs: sc, u, rad, h: edge ? h * 0.75 : h, kind: 'rock', snow: edge });
+            }
+          }
           sc += (r() - 0.3) * 7; u += (r() - 0.5) * 6;
+        }
+      }
+    }
+    // Extra jumpable snow bumps of varied sizes (mini lips, small natural humps, medium snow pillows) across Chapter 1
+    if (ch1Bumps && !p.kick && type !== 'moguls') {
+      const br = RNG((seg.seed ^ 0x5b0a17) >>> 0);
+      const bFrom = seg.idx === 0 ? 85 : seg.s0 + 45, bTo = s1 - 55, bSpan = bTo - bFrom;
+      if (bSpan > 60) {
+        const density = seg.idx === 0 ? 32 : (type === 'bowl' || type === 'powder' || type === 'rollers' ? 48 : 68);
+        const count = Math.floor(bSpan / density);
+        for (let i = 0; i < count; i++) {
+          const sc = bFrom + bSpan * ((i + 0.15 + 0.7 * br()) / count);
+          const sd = br() < 0.5 ? -1 : 1;
+          const uFrac = seg.idx === 0 ? (0.12 + 0.74 * br()) : (0.18 + 0.66 * br());
+          const u = sd * Math.min(p.hw - 4.5, p.hw * uFrac);
+          const tier = br();
+          let bLen, bWid, bH;
+          if (tier < 0.45) { bLen = 5.2 + 1.8 * br(); bWid = 4.2 + 1.6 * br(); bH = 0.52 + 0.24 * br(); }
+          else if (tier < 0.80) { bLen = 7.4 + 2.4 * br(); bWid = 5.8 + 1.8 * br(); bH = 0.82 + 0.32 * br(); }
+          else { bLen = 10.2 + 3.2 * br(); bWid = 7.6 + 2.2 * br(); bH = 1.22 + 0.42 * br(); }
+          const bYaw = Math.abs(u) > p.hw * 0.55 ? -sd * (0.12 + 0.10 * br()) : (br() - 0.5) * 0.08;
+          if (!busy(sc - bLen * 0.8 - 6, sc + bLen * 1.4 + 6, u, bWid * 0.5 + 3.5)) {
+            addFeat({ s: sc - bLen * 0.5, u, len: bLen, wid: bWid, h: bH, yaw: bYaw, kind: 'kicker', sz: 'bump' });
+          }
         }
       }
     }
