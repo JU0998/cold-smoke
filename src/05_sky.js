@@ -46,8 +46,10 @@ const Sky = (() => {
         if (M.q.w > 0.0) { c += atmoScatter(vec3f(0.0), d, vec3f(cos(M.p.z), sin(M.p.z), 0.0), M.p.y) * M.q.rgb; }
         o.color = vec4f(c, 1.0); return o; }`,
     });
+    const tjDepthLib = typeof TianjiDepth !== 'undefined' ? TianjiDepth.WGSL_SNIPPET : 'fn tianjiDepthPhoto(d: vec3f, mu: f32, colIn: vec3f) -> vec3f { return alpinePhoto(d, mu, colIn); }';
+    const tjProcLib = typeof TianjiProc3D !== 'undefined' ? TianjiProc3D.WGSL_FN.replace(/\btjCloudLayer\b/g, 'tjProcCloudLayer') : 'fn tianjiProc3D(d: vec3f, mu: f32, colIn: vec3f) -> vec3f { return alpineVista(d, mu, colIn); }';
     pipeSky = gfx.pipeline({
-      name: 'sky', lib: [SL.common, SL.hash, SL.noise, SL.fog, NEBULA_SSL, vistaSSL(), CLOUDSEA_SSL, CIRRUS_SSL, NIGHT_SSL, AURORA_SSL, CONTRAIL_SSL, ANTISOLAR_SSL, weatherSkySSL()], buffers: [], varyings: { uv: 'vec2f' },
+      name: 'sky', lib: [SL.common, SL.hash, SL.noise, SL.fog, NEBULA_SSL, vistaSSL(), CLOUDSEA_SSL, ALPINE_VISTA_SSL, tjDepthLib, tjProcLib, CIRRUS_SSL, NIGHT_SSL, AURORA_SSL, CONTRAIL_SSL, ANTISOLAR_SSL, weatherSkySSL()], buffers: [], varyings: { uv: 'vec2f' },
       uniforms: { au: 'vec4f', p: 'vec4f', nr: 'vec4f', nu: 'vec4f', nf: 'vec4f', sd: 'vec4f', mo: 'vec4f', hi: 'vec4f', fr: 'vec4f', pa: 'vec4f', pb: 'vec4f', pc: 'vec4f', cs: 'vec4f', ab: 'vec4f', ns: 'vec4f',
         wa: 'vec4f', wb: 'vec4f', wc: 'vec4f', wd: 'vec4f', we: 'vec4f', wf: 'vec4f', wg: 'vec4f' },
       textures: { tSky: '2d', tNebA: '2d', tNebB: '2d', tDetail: '2d', tFarA: '2d', tFarB: '2d', tCityA: '2d', tCityB: '2d', tCitySh: '2d', tSeaA: '2d', tSeaB: '2d' }, depthFunc: 'lequal', depthWrite: false, cull: 'none',
@@ -58,8 +60,9 @@ const Sky = (() => {
         var col: vec3f = skyLut0(vec3f(d.x, max(d.y, 0.0), d.z));
         let mu: f32 = dot(d, U.sunDir.xyz);
         // the haze band at the horizon: milky and bright by day rather than yellow (at sunset it keeps all its colour)
+        // (on Grand Crest alpine wilderness, the high-altitude air stays crisper and bluer right down to the peaks)
         let hz: f32 = smoothstep(0.16, 0.0, d.y);
-        col = mix(col, vec3f(luma(col)) * vec3f(1.03, 1.0, 1.0), 0.55 * hz * U.sunDir.w);
+        col = mix(col, vec3f(luma(col)) * vec3f(1.03, 1.0, 1.0), mix(0.55, 0.24, saturate(M.cs.w)) * hz * U.sunDir.w);
         col = antiSolar(d, col);
         let ang: f32 = acos(clamp(mu, -1.0, 1.0));
         // polariser on the lens: sky light scattered at right angles to the sun is strongly polarised, so the blue deepens away from the sun
@@ -89,9 +92,18 @@ const Sky = (() => {
         // in heavy snow the overcast is drawn over all of that, the sun coming and going through its breaks (05b_weather.js)
         col = overcast(d, mu, col);
         // beyond the mountain, nearest last: ranges on the horizon, the cloud deck, the city standing in it
-        col = farRanges(d, col);
-        if (d.y < 0.0) { col = mix(col, cloudSea(d, mu, col), smoothstep(0.0, -0.006, d.y)); }
-        { let cb: vec3f = col; col = mix(cityLayer(d, col), cb, M.wf.w); }      // (behind heavy snow only a shape of it: 05b_weather.js)
+        // (on Grand Crest / alpine mode: M.cs.w = 3 Strategy B 2.5D depth parallax, 2 Red Rock photo, 1 Strategy A 3D raymarched massif)
+        if (M.cs.w > 2.5) {
+          col = tianjiDepthPhoto(d, mu, col);
+        } else if (M.cs.w > 1.5) {
+          col = alpinePhoto(d, mu, col);
+        } else if (M.cs.w > 0.5) {
+          col = tianjiProc3D(d, mu, col);
+        } else {
+          col = farRanges(d, col);
+          if (d.y < 0.0) { col = mix(col, cloudSea(d, mu, col), smoothstep(0.0, -0.006, d.y)); }
+          { let cb: vec3f = col; col = mix(cityLayer(d, col), cb, M.wf.w); }      // (behind heavy snow only a shape of it: 05b_weather.js)
+        }
         // ...and nearer than all of it, a bolt of lightning
         col += bolt(d);
         o.color = vec4f(col, 0.0); return o; }`,
@@ -225,6 +237,7 @@ const Sky = (() => {
   // an aurora night, and the aurora only comes up with the stars, so the two never share the sky even for a moment.
   // a = they take turns night by night, b = by chance (nebula 45%, aurora 35%, stars alone 20%), c = no aurora (the nebula every night)
   Variants.def('aurora', '极光', [['a', '和星云轮流'], ['b', '随机'], ['c', '关']], 'b');
+  Variants.def('alpbg', '天脊远景', [['a', '3D程序化'], ['b', '2.5D深度视差']], 'b');
   S.auroraK = 0.35;
   S.show = function () {
     const v = Variants.val.aurora; if (v === 'c') return 'nebula';
@@ -250,11 +263,31 @@ const Sky = (() => {
     const ph = (Render.time * 0.9) % 1, strobe = (ph < 0.045 || (ph > 0.13 && ph < 0.175)) ? 1 : 0, beacon = Math.pow(Math.max(0, Math.sin(Render.time * 4.2)), 8);
     // (under the overcast the far summits lose the sun with everything else)
     const wx = typeof Weather !== 'undefined' ? Weather.sky : null, wk = wx && Weather.sunK != null ? Weather.sunK : 1;
+    const alp = typeof Course !== 'undefined' && Course.alpine;
+    const isTianji = typeof Course !== 'undefined' && Course.style === 'alpine';
+    const isRedrock = typeof Course !== 'undefined' && Course.style === 'redrock';
+    const alpbg = Variants.val.alpbg;
+    const bgTex = alp && Vista.activeBgTex ? Vista.activeBgTex() : null;
+    let alpMode = 0;
+    let tFarA = Vista.farA, tFarB = Vista.farB;
+    if (isRedrock) {
+      if (bgTex) { alpMode = 2; tFarA = bgTex; }
+      else if (Vista.alpA) { alpMode = 1; tFarA = Vista.alpA; tFarB = Vista.alpB; }
+    } else if (isTianji) {
+      if (alpbg === 'b' && bgTex) {
+        alpMode = 3;
+        tFarA = bgTex;
+        tFarB = (typeof TianjiDepth !== 'undefined' && TianjiDepth.tex) ? TianjiDepth.tex : Vista.farB;
+      } else {
+        alpMode = 1;
+      }
+    }
+    const bgSz = Vista.activeBgSize ? Vista.activeBgSize() : [2752, 1536];
     gfx.draw(pipeSky, { u: { au: [S.aurora(Render.time), 0.12, Render.time * 0.0035, Render.time], p: [S.nebDay * (NebDayV[Variants.val.nebday] ?? 1), S.nebNight * S.nebNightK * (NebNightV[Variants.val.nebnight] ?? 1), S.polar * lerp(0.5, 1, S.milk), lerp(1.0, S.nebSat, S.milk)], nr: b.nr, nu: [b.nu[0], b.nu[1], b.nu[2], b.nu[3] * S.nebShow()], nf: b.nf,
       sd: [S.disc[0], S.disc[1], S.disc[2], S.isMoon ? 0 : 1], mo: [md[0], md[1], md[2], S.moonVis], hi: [S.sunHi[0], S.sunHi[1], S.sunHi[2], S.night], fr: [S.sunFar[0] * wk, S.sunFar[1] * wk, S.sunFar[2] * wk, strobe + 0.5 * beacon],
-      pa: PL.on ? [PL.x - cam[0], PL.z - cam[2], S.hiAlt, 1] : [0, 0, S.hiAlt, 0], pb: [PL.hx, PL.hz, PL.len, PL.v], pc: [PL.cut, S.glare, (Variants.val.moon === 'b' ? 1 : 0) * S.night, 0], cs: [Clouds.sea.f, Clouds.sea.oA, Clouds.sea.oB, 0], ab: S.anti, ns: [NSKY.step(Render.time)[0], NSKY.v[1], 0, 0],
+      pa: PL.on ? [PL.x - cam[0], PL.z - cam[2], S.hiAlt, 1] : [0, 0, S.hiAlt, 0], pb: [PL.hx, PL.hz, PL.len, PL.v], pc: [PL.cut, S.glare, (Variants.val.moon === 'b' ? 1 : 0) * S.night, 0], cs: [Clouds.sea.f, Clouds.sea.oA, Clouds.sea.oB, alpMode], ab: S.anti, ns: [NSKY.step(Render.time)[0], NSKY.v[1], 1 / bgSz[0], 1 / bgSz[1]],
       wa: wx ? wx.wa : [0, 0, 0, 0], wb: wx ? wx.wb : [0, 0, 0, 0], wc: wx ? wx.wc : [0, 0, 0, 0], wd: wx ? wx.wd : [0, 0, 0, 0], we: wx ? wx.we : [0, 0, 0, 0], wf: wx ? wx.wf : [0, 0, 0, 0], wg: wx ? wx.wg : [0, 0, 0, 0] },
-      tex: { tSky: lutTex, tNebA: Nebula.texA, tNebB: Nebula.texB, tDetail: Tex.detail, tFarA: Vista.farA, tFarB: Vista.farB, tCityA: Vista.cityA, tCityB: Vista.cityB, tCitySh: Vista.shTex, tSeaA: Clouds.sea.A, tSeaB: Clouds.sea.B }, count: 3 });
+      tex: { tSky: lutTex, tNebA: Nebula.texA, tNebB: Nebula.texB, tDetail: Tex.detail, tFarA, tFarB, tCityA: Vista.cityA, tCityB: Vista.cityB, tCitySh: Vista.shTex, tSeaA: Clouds.sea.A, tSeaB: Clouds.sea.B }, count: 3 });
   };
   return S;
 })();
@@ -460,6 +493,129 @@ fn cloudSea(d: vec3f, mu: f32, haze: vec3f) -> vec3f {
   // after dark the city lights the cloud it stands in (the one place where the deck takes light from a spot pg on the map, metres from the eye)
   c += vec3f(1.0, 0.60, 0.28) * (cityGlow(pg) * U.skyP.z * (0.30 + 0.70 * saturate(k.g * 0.45)));
   return mix(haze, c, exp(-t / ${seaF(SEA.air)}));
+}
+`;
+
+// ---- Grand Crest (alpine wilderness) vista: soaring 3D cathedral spires & luminous glacial-lake valley (sampled from Vista.alpA / Vista.alpB)
+const ALPINE_VISTA_SSL = `
+fn alpineVista(d: vec3f, mu: f32, colIn: vec3f) -> vec3f {
+  let az: f32 = atan2(d.x, -d.z);
+  let el: f32 = atan2(d.y, max(length(d.xz), 1e-4));
+  let uv: vec2f = vec2f(az / 2.90 + 0.5, (0.28 - el) / 0.84);
+  if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0) { return colIn; }
+  let lod: f32 = vistaLod(2.90 / 1536.0);
+  let A: vec4f = texLod(tFarA, uv, lod);
+  if (A.a < 0.004) { return colIn; }
+  let B: vec4f = texLod(tFarB, uv, lod);
+  let N: vec3f = normalize(A.xyz * 2.0 - 1.0);
+  let dist: f32 = 450.0 * exp(B.x * 5.90445);
+  let wp: vec2f = d.xz * dist;
+  let L: vec3f = U.sunDir.xyz;
+  let tanE: f32 = L.y / max(length(L.xz), 1e-3);
+  let sh: f32 = smoothstep(-0.03, 0.05, tanE - (B.y * 1.25 - 0.15));
+  let ndl: f32 = dot(N, L);
+  // High-contrast sunlit alpine snow & deep sapphire-blue shadow faces (vivid Concept 1 & super-Teton drama)
+  let amb: vec3f = U.ambSky.rgb * vec3f(0.92, 1.05, 1.28) * (1.20 + 0.85 * N.y) + U.ambGnd.rgb * (0.36 - 0.24 * N.y);
+  let rkGrain: f32 = fbm2(wp * 0.0035) * 0.65 + vnoise2(wp * 0.012) * 0.35;
+  let snow: vec3f = vec3f(0.95, 0.98, 1.0) * (M.fr.rgb * 1.12 * saturate((ndl + 0.16) / 1.16) * sh + amb);
+  let rock: vec3f = (vec3f(0.11, 0.145, 0.21) * (0.76 + 0.48 * rkGrain)) * (M.fr.rgb * 1.05 * saturate(ndl) * sh + amb);
+  var c: vec3f = mix(snow, rock, B.z);
+  // Cohesive alpine evergreen forest belts (smooth organic tree stands + subtle canopy texture, ZERO blocky TV static)
+  let forestD: f32 = saturate(B.w * 2.0) * (1.0 - step(0.505, B.w));
+  let riverW: f32 = smoothstep(0.505, 0.70, B.w);
+  if (forestD > 0.01) {
+    let clump: f32 = fbm2(wp * 0.0042 + vec2f(3.7, 8.1));
+    let canopy: f32 = fbm2(wp * 0.018 + vec2f(14.2, 5.9));
+    let cov: f32 = smoothstep(0.28, 0.66, forestD * 0.85 + clump * 0.35 - 0.12);
+    let shade: f32 = 0.62 + 0.38 * canopy;
+    let pineCol: vec3f = mix(vec3f(0.028, 0.068, 0.062), vec3f(0.065, 0.125, 0.098), canopy) * (M.fr.rgb * saturate(ndl * 0.72 + 0.20) * sh + amb * 0.78) * shade;
+    c = mix(c, pineCol, cov * 0.92);
+  }
+  // Luminous glacial turquoise alpine lake & braided river with crisp sunlight shimmer
+  if (riverW > 0.01) {
+    let wave: f32 = fbm2(wp * 0.015 + vec2f(U.camPos.w * 0.04, 0.0));
+    let skyRef: vec3f = skyLut(normalize(vec3f(d.x, max(-d.y * 0.65, 0.08), d.z)));
+    let glint: f32 = pow(saturate(dot(normalize(L - d), normalize(vec3f((wave - 0.5) * 0.12, 1.0, (wave - 0.5) * 0.12)))), 48.0) * sh;
+    let turq: vec3f = vec3f(0.07, 0.34, 0.50) * (amb * 1.1 + M.fr.rgb * 0.55 * sh);
+    let waterCol: vec3f = mix(turq, skyRef * vec3f(0.75, 0.96, 1.15), 0.42 + 0.14 * wave) + M.fr.rgb * (glint * 2.2);
+    c = mix(c, waterCol, riverW * 0.94);
+  }
+  // Crisp cobalt-blue alpine aerial perspective
+  let baseHaze: vec3f = vistaHaze(d);
+  let alpHaze: vec3f = mix(baseHaze, baseHaze * vec3f(0.76, 0.92, 1.20), 0.55 * U.sunDir.w * (1.0 - M.wa.w));
+  c = mix(alpHaze, c, exp(-dist / 64000.0));
+  let a: f32 = A.a * smoothstep(0.0, 0.025, uv.x) * smoothstep(1.0, 0.975, uv.x);
+  return mix(colIn, c, a);
+}
+// Approach B: high-resolution panoramic alpine vista painting with smooth downhill parallax motion,
+// matched atmospheric aerial perspective, and soft valley-gorge mist that seamlessly melts the far 3D terrain into the distant world.
+fn alpinePhoto(d: vec3f, mu: f32, colIn: vec3f) -> vec3f {
+  let az: f32 = atan2(d.x, -d.z);
+  let el: f32 = atan2(d.y, max(length(d.xz), 1e-4));
+  // Smooth continuous parallax as the rider descends (s = -camPos.z): gentle forward zoom + subtle horizontal/vertical glide
+  let s: f32 = max(-U.camPos.z, 0.0);
+  let zBreath: f32 = 0.5 - 0.5 * cos(s * 0.00042);
+  let zoom: f32 = 1.0 + 0.14 * zBreath;
+  let azDrift: f32 = 0.055 * sin(s * 0.00024);
+  let elDrift: f32 = -0.024 * zBreath;
+  // Map forward hemisphere onto the 16:9 panoramic painting
+  let u: f32 = ((az - azDrift) / (1.88 / zoom)) + 0.5;
+  let v: f32 = ((0.30 - (el - elDrift)) / (0.78 / zoom));
+  let uEdge: f32 = smoothstep(-0.02, 0.10, u) * smoothstep(1.02, 0.90, u);
+  let vTop: f32 = smoothstep(-0.04, 0.16, v);
+  let mask: f32 = uEdge * vTop;
+  if (mask <= 0.001) { return colIn; }
+  let uv: vec2f = clamp(vec2f(u, v), vec2f(0.002), vec2f(0.998));
+  // Crisp GPU unsharp-mask / contrast-adaptive sharpening so every granite ridge & snow crest stays razor-sharp on Retina/4K displays
+  let rawC: vec3f = texLod(tFarA, uv, 0.0).rgb;
+  let ts: vec2f = M.ns.zw;
+  let blur4: vec3f = 0.25 * (texLod(tFarA, uv + vec2f(ts.x, 0.0), 0.0).rgb + texLod(tFarA, uv - vec2f(ts.x, 0.0), 0.0).rgb
+    + texLod(tFarA, uv + vec2f(0.0, ts.y), 0.0).rgb + texLod(tFarA, uv - vec2f(0.0, ts.y), 0.0).rgb);
+  let raw: vec3f = clamp(rawC + (rawC - blur4) * 0.25, vec3f(0.0), vec3f(1.0));
+  // Decode sRGB cleanly — preserve the native 4K neutral winter photography color grading!
+  var c: vec3f = pow(max(raw, vec3f(0.0)), vec3f(2.05));
+  let dayK: f32 = U.sunDir.w;
+  let sunNorm: vec3f = U.sunCol.rgb / max(luma(U.sunCol.rgb), 0.05);
+  let dayExp: f32 = 0.62 + 0.56 * saturate(luma(M.fr.rgb) * 0.28 + 0.44);
+  let litTint: vec3f = mix(U.ambSky.rgb * 0.52 + vec3f(0.012, 0.018, 0.036), mix(vec3f(1.0), sunNorm, 0.28) * dayExp, dayK);
+  let twiTint: vec3f = vec3f(1.0, 1.0, 1.0) + U.twi.rgb * 0.35;
+  c = c * litTint * twiTint * 1.38;
+  // Subtle natural high-altitude air (NO chalky blanket fog)
+  let hd: vec3f = normalize(vec3f(d.x, max(d.y, -0.02) * 0.4 + 0.03, d.z));
+  var airCol: vec3f = skyLut(hd) + U.sunCol.rgb * (hg(mu, 0.72) * 0.55 + hg(mu, 0.2) * 0.15) * 0.25;
+  c = mix(c, airCol, 0.03 * dayK);
+  // Discrete, thin, wispy drifting alpine cloud patches ("一小块一小块薄薄的云") on the mid-mountain slopes & peaks,
+  // with mountain-peak occlusion so far puffs pass behind the nearer spires and mid-slope wisps drift across the flanks.
+  let tm: f32 = U.camPos.w;
+  let cloudSun: vec3f = vec3f(1.0, 0.99, 0.98) * (M.fr.rgb * (0.65 + 0.55 * hg(mu, 0.6)) + U.ambSky.rgb * 1.35);
+  let cloudBase: vec3f = U.ambSky.rgb * vec3f(0.82, 0.90, 1.08) * 1.05 + M.fr.rgb * 0.22;
+  // Estimate sky vs nearer dark rock spires from the winter panorama
+  let skyBlue: f32 = smoothstep(0.08, 0.24, raw.b - raw.r) * smoothstep(0.55, 0.24, uv.y);
+  let nearRock: f32 = smoothstep(0.52, 0.22, luma(raw)) * smoothstep(0.16, 0.36, uv.y) * smoothstep(0.86, 0.52, uv.y);
+  // Layer 1 (FAR, high peak banner puffs): small isolated thin wisps drifting slowly behind the nearer spires
+  let pFarA: f32 = fbm2(vec2f(az * 3.8 - tm * 0.006, el * 22.0 + 1.3));
+  let pFarB: f32 = vnoise2(vec2f(az * 7.5 - tm * 0.009 + 4.1, el * 38.0 - 2.2));
+  let farMask: f32 = smoothstep(0.58, 0.84, pFarA * 0.68 + pFarB * 0.32) * smoothstep(0.01, 0.08, el) * smoothstep(0.27, 0.12, el);
+  let farCloud: f32 = farMask * (0.25 + 0.75 * skyBlue) * (1.0 - nearRock * 0.92) * 0.62;
+  c = mix(c, mix(cloudBase, cloudSun, smoothstep(0.58, 0.82, pFarA)), farCloud);
+  // Layer 2 (MID, half-mountain small thin cloud patches "半山腰一小块一小块的薄云"):
+  // Stretched horizontally into delicate lens/ribbon puffs drifting across the mid-slopes, with clear gaps between every puff!
+  let pMidA: f32 = fbm2(vec2f(az * 4.4 - tm * 0.012 + 9.2, el * 28.0 + 3.7));
+  let pMidB: f32 = fbm2(vec2f(az * 9.2 - tm * 0.017 + 1.8, el * 46.0 - 1.5));
+  let pMidPatch: f32 = smoothstep(0.56, 0.82, pMidA * 0.65 + pMidB * 0.35);
+  let midSlopeBand: f32 = smoothstep(-0.10, -0.02, el) * smoothstep(0.11, 0.02, el);
+  let midCloud: f32 = pMidPatch * midSlopeBand * 0.58;
+  let midLit: vec3f = mix(cloudBase, cloudSun, smoothstep(0.54, 0.80, pMidA + (el + 0.04) * 1.6));
+  c = mix(c, midLit, midCloud);
+  // Layer 3 (LOWER-MID, scattered delicate cloud wisps drifting over the upper valley shoulders — leaves the turquoise lake & valley crystal clear!)
+  let pLowA: f32 = fbm2(vec2f(az * 5.2 - tm * 0.018 + 5.4, el * 32.0 + 7.1));
+  let pLowB: f32 = vnoise2(vec2f(az * 11.0 - tm * 0.024, el * 52.0 + 2.3));
+  let lowBand: f32 = smoothstep(-0.19, -0.10, el) * smoothstep(-0.02, -0.09, el);
+  let lowCloud: f32 = smoothstep(0.62, 0.86, pLowA * 0.65 + pLowB * 0.35) * lowBand * 0.45;
+  c = mix(c, mix(cloudBase, cloudSun, 0.72), lowCloud);
+  // Blend cleanly into overcast only during heavy snow weather
+  c = mix(c, vistaHaze(d), M.wa.w * 0.82);
+  return mix(colIn, c, mask);
 }
 `;
 

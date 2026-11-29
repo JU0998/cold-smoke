@@ -957,8 +957,8 @@ const Rings = (() => {
   // then 开始挑战 (or Enter), which counts down 3, 2, 1. Esc, 返回, a tap on the dimmed page or the phone's own back closes it.
   const PICK = [['a', '速降线', '沿主路，从山顶到山脚'], ['x', '越野线', '钻树林、走侧道，从山顶到山脚']];
   // (用户 2026-11-18 02:38 UTC: 挑战是根据地图挑战，每个地图都有不同的挑战) each map has its own lines; the panel lists the current map's only.
-  // A map = an official mountain (Course.mountains). Today there is one, 寒烟山, with these two lines; a mountain with none says so
-  const MAP_LINES = { hanyan: ['a', 'x'] };
+  // A map = an official mountain (Course.mountains). Each official mountain has its own lines; a mountain with none says so
+  const MAP_LINES = { hanyan: ['a', 'x'], tianji: ['a', 'x'], danya: ['a', 'x'] };
   const mapNow = () => { try { const m = Course.mountainBySeed(); return m ? m : null; } catch (e) { return null; } };
   const mapLines = () => { const m = mapNow(); return m && MAP_LINES[m.id] ? MAP_LINES[m.id] : ['a', 'x']; };
   // (用户 2026-11-19 01:54 UTC: 「这张地图还没有挑战」wtf；现在只有寒烟山一张地图) the lines were tied to the official mountain's id, so on any

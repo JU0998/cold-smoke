@@ -44,7 +44,157 @@ const Vista = (() => {
     return V.farBase + smooth(20, 32, r) * envAz(Math.atan2(x, -z)) * rg * Math.pow(sum, 1.3) * V.farAmp - r * r * 0.0786;
   }
   V.farBase = -1400; V.farAmp = 2700;
+  // Grand Crest (alpine) full-depth 3D raymarched panorama: covers both the deep sunlit pine-and-river valley (down to -0.32 rad)
+  // and the towering jagged Grand Teton granite spires (up to +0.14 rad) with real 3D normals and self-shadowing.
+  V.alpAZ = 1.45; V.alpEL0 = -0.56; V.alpEL1 = 0.28; V.alpW = 1536; V.alpH = 640;
   const HS = [0.25, 0.8, 2.4, 6.0];
+  const ALP_HS = [0.15, 0.5, 1.5, 4.5, 11.0];
+
+  // 3D heightfield (m relative to summit eye) for Grand Crest's epic super-Teton / Fitz Roy cathedral spires & glacial lake valley (x, z in km, -z is forward)
+  function alpValleyX(z) { return 1.3 * Math.sin(z * 0.14 + 0.4) + 0.55 * Math.sin(z * 0.31 + 1.9); }
+  function alpRiverX(z) { return alpValleyX(z) + 0.38 * Math.sin(z * 0.42 + 1.0) + 0.16 * Math.sin(z * 1.05 - 0.5); }
+  function alpHeight(x, z, oct) {
+    const r = Math.hypot(x, z);
+    const u = x - alpValleyX(z), au = Math.abs(u);
+    const wx = x + 3.8 * (vn(x * 0.075 + 2.7, z * 0.075 + 6.3) - 0.5), wz = z + 3.8 * (vn(x * 0.075 + 10.1, z * 0.075 + 1.4) - 0.5);
+    let f = 1 / 11, amp = 1, sum = 0, w = 1;
+    for (let o = 0; o < oct; o++) {
+      let n = 1 - Math.abs(vn(wx * f + o * 19.1, wz * f + o * 11.3) * 2 - 1);
+      n *= n * w; w = Math.min(1, n * 2.0 + 0.12); sum += n * amp; f *= 2.15; amp *= 0.50;
+    }
+    const az = Math.atan2(x, -z);
+    // Deep U-shaped glacial valley floor (-1180m) opening into a shimmering turquoise alpine lake basin at r = 10..17 km
+    const floorY = -1180 - 90 * smooth(2, 16, r);
+    // Sculpted 3D forested foothills & dramatic side walls framing the valley (kept below el = 0.22 so summits never clip!)
+    const sideWall = smooth(1.2, 8.2, au) * (420 + 1050 * Math.pow(sum, 1.35)) * smooth(1.5, 5.5, r);
+    // Soaring, razor-sharp cathedral spires (Fitz Roy / Grand Teton mythical scale): concave spire walls rising to sharp pointed needles!
+    // Shaped so peak elevation stays gracefully within el = +0.06..+0.15 (cleanly inside the viewport with bright sunlit tips!)
+    const spireEnv = 0.36 + 0.72 * Math.exp(-(((az + 0.24) / 0.20) ** 2)) + 0.68 * Math.exp(-(((az - 0.25) / 0.18) ** 2))
+      + 0.38 * Math.exp(-(((az + 0.62) / 0.22) ** 2)) + 0.36 * Math.exp(-(((az - 0.64) / 0.22) ** 2))
+      - 0.22 * Math.exp(-(((az - 0.01) / 0.09) ** 2));
+    const spire = smooth(15, 28, r) * spireEnv * Math.pow(sum, 1.72) * 3200;
+    // Secondary distant range behind the central pass for epic layered depth
+    const backRange = smooth(32, 55, r) * (0.55 + 0.40 * Math.exp(-(((az) / 0.35) ** 2))) * Math.pow(sum, 1.5) * 3600;
+    // Rolling glacial hills & moraine terraces on the valley floor
+    const moraine = (1 - smooth(1.5, 5.5, au)) * (55 * (vn(x * 0.42 + 4.1, z * 0.42 + 8.2) - 0.42) + 22 * (vn(x * 1.2 + 1.9, z * 1.2 + 5.5) - 0.5));
+    // Natural glacial lake basin at r = 10..17.5 km + carved river channel
+    const lakeD = Math.hypot((u - 0.15) * 1.15, (r - 13.5) * 0.42);
+    const inLake = 1 - smooth(0.85, 1.45, lakeD);
+    const rd = Math.abs(x - alpRiverX(z));
+    const rCut = Math.max(inLake * 26, (1 - smooth(0.05, 0.18, rd)) * (1 - smooth(14, 19, r)) * 16);
+    const h = floorY + sideWall + Math.max(spire, backRange) + moraine * (1 - inLake) - rCut - r * r * 0.0786;
+    // Softly cap elevation well below alpEL1 so every spire keeps a crisp pointed silhouette inside the frame
+    const maxH = r * 1000 * 0.165;
+    return h > maxH ? maxH + (h - maxH) * 0.12 : h;
+  }
+
+  function buildAlpineFar(W, H) {
+    const A = new Uint8ClampedArray(W * H * 4), B = new Uint8ClampedArray(W * H * 4);
+    const NR = 440, R0 = 0.45, R1 = 165.0, dr = Math.log(R1 / R0) / (NR - 1), del = (V.alpEL1 - V.alpEL0) / H;
+    const rad = new Float32Array(NR); for (let i = 0; i < NR; i++) rad[i] = R0 * Math.exp(i * dr);
+    const tanRow = new Float32Array(H); for (let k = 0; k < H; k++) tanRow[k] = Math.tan(V.alpEL1 - (k + 0.5) * del);
+    const dist = new Float32Array(H), sdx = Math.sin(Sky.az), sdz = -Math.cos(Sky.az);
+    const rowOf = t => (V.alpEL1 - Math.atan(t)) / del - 0.5;
+    const lnSpan = Math.log(R1 / R0);
+    for (let c = 0; c < W; c++) {
+      const az = -V.alpAZ + (c + 0.5) / W * 2 * V.alpAZ, dx = Math.sin(az), dz = -Math.cos(az);
+      dist.fill(0);
+      let maxT = Math.tan(V.alpEL0), tPrev = maxT, rPrev = R0, kBot = H;
+      for (let i = 0; i < NR; i++) {
+        const r = rad[i], t = alpHeight(dx * r, dz * r, 5) / (r * 1000);
+        if (t > maxT) {
+          const kTop = Math.max(0, Math.ceil(rowOf(t)));
+          for (let k = Math.min(kBot, H) - 1; k >= kTop; k--) {
+            const f = (tanRow[k] - tPrev) / (t - tPrev);
+            dist[k] = rPrev + (r - rPrev) * (f < 0 ? 0 : f > 1 ? 1 : f);
+          }
+          if (kTop < kBot) kBot = kTop;
+          maxT = t;
+        }
+        tPrev = t; rPrev = r;
+      }
+      const fr = rowOf(maxT) + 0.5, ks = Math.floor(fr), cov = ks + 1 - fr;
+      if (ks >= 0 && ks < H - 1 && dist[ks] === 0 && dist[ks + 1] > 0 && cov > 0.02) dist[ks] = dist[ks + 1];
+      let top = -1;
+      for (let k = 0; k < H; k++) {
+        const rr = dist[k]; if (rr <= 0) continue;
+        if (top < 0) top = k;
+        const x = dx * rr, z = dz * rr, e = Math.max(0.012, rr * 0.00075);
+        const h0 = alpHeight(x, z, 7);
+        const gx = -(alpHeight(x + e, z, 7) - h0) / (e * 1000), gz = -(alpHeight(x, z + e, 7) - h0) / (e * 1000), il = 1 / Math.hypot(gx, 1, gz);
+        let hzn = -0.15;
+        for (let s = 0; s < ALP_HS.length; s++) {
+          const q = (alpHeight(x + sdx * ALP_HS[s], z + sdz * ALP_HS[s], 4) - h0) / (ALP_HS[s] * 1000);
+          if (q > hzn) hzn = q;
+        }
+        // Steep granite spire faces vs sunlit snow ledges
+        const rock = smooth(0.86, 0.62, il + (vn(x * 2.4 + 5.1, z * 2.4 + 1.3) - 0.5) * 0.24);
+        // Glacial lake + braided turquoise glacial river on the valley floor
+        const u = x - alpValleyX(z);
+        const lakeD = Math.hypot((u - 0.15) * 1.15, (rr - 13.5) * 0.42);
+        const lakeNoise = (vn(x * 1.6 + 3.1, z * 1.6 + 7.2) - 0.5) * 0.26;
+        const lake = smooth(1.18, 0.88, lakeD + lakeNoise) * smooth(0.88, 0.96, il);
+        const rd = Math.abs(x - alpRiverX(z));
+        const inValley = smooth(17, 11, rr);
+        const riverW = (0.036 + 0.022 * vn(z * 1.6, x * 1.6)) * (1 + 0.25 * smooth(9, 2, rr));
+        const river = Math.max(lake, smooth(riverW * 1.3, riverW * 0.5, rd) * inValley * smooth(0.85, 0.95, il));
+        // Cohesive evergreen pine forest belts along lower foothills and valley edges (clean snow meadows near river & lake)
+        const treeLine = smooth(-420, -820, h0 + 160 * (vn(x * 0.6 + 3.2, z * 0.6 + 7.1) - 0.5));
+        const bankClear = smooth(riverW * 1.8, riverW * 5.2, rd) * smooth(0.95, 1.45, lakeD + lakeNoise * 0.7);
+        const stand = smooth(0.34, 0.60, vn(x * 0.55 + 8.4, z * 0.55 + 2.1) * 0.62 + vn(x * 1.45 + 1.7, z * 1.45 + 9.3) * 0.38);
+        const forest = treeLine * smooth(0.72, 0.88, il) * bankClear * stand * (1 - river);
+        const matW = river > 0.05 ? 0.5 + 0.5 * river : 0.5 * forest;
+        const o = (k * W + c) * 4;
+        A[o] = 127.5 + 127.5 * gx * il; A[o + 1] = 127.5 + 127.5 * il; A[o + 2] = 127.5 + 127.5 * gz * il; A[o + 3] = 255 * (k === ks ? cov : 1);
+        B[o] = 255 * Math.log(rr / R0) / lnSpan; B[o + 1] = 255 * clamp((hzn + 0.15) / 1.25, 0, 1); B[o + 2] = 255 * rock; B[o + 3] = 255 * clamp(matW, 0, 1);
+      }
+      if (top > 0) { const s = (top * W + c) * 4; for (let k = top - 1; k >= 0; k--) { const o = (k * W + c) * 4; A[o] = A[s]; A[o + 1] = A[s + 1]; A[o + 2] = A[s + 2]; B[o] = B[s]; B[o + 1] = B[s + 1]; B[o + 2] = B[s + 2]; B[o + 3] = B[s + 3]; } }
+    }
+    return { A: new Uint8Array(A.buffer), B: new Uint8Array(B.buffer) };
+  }
+  V.ensureAlpine = function () {
+    if (!gfx) return;
+    if (!V.alpA) {
+      const f = buildAlpineFar(V.alpW, V.alpH);
+      const mkT = (w, h, data) => { const t = gfx.texture({ w, h, format: 'rgba8', filter: 'linear', wrap: 'clamp', mips: true, data }); gfx.genMips(t); return t; };
+      V.alpA = mkT(V.alpW, V.alpH, f.A);
+      V.alpB = mkT(V.alpW, V.alpH, f.B);
+    }
+    V.loadAlpineBg();
+    if (typeof Course !== 'undefined' && Course.style === 'alpine') {
+      if (typeof TianjiDepth !== 'undefined' && TianjiDepth.init) TianjiDepth.init(gfx);
+    }
+  };
+  // Approach B: high-res panoramic vista paintings lazy-loaded asynchronously into GPU textures (works identically on WebGPU & WebGL2)
+  const TIANJI_BG_URL = 'assets/tianji_vista.jpg';
+  const REDROCK_BG_URL = 'assets/redrock_vista.jpg';
+  let alpBgLoading = false, redBgLoading = false;
+  function loadBgImg(url, onDone, onErr) {
+    if (!gfx || typeof Image === 'undefined' || !url || url.startsWith('__')) return false;
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || 2048, h = img.naturalHeight || 1143;
+        const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+        const ctx = cv.getContext('2d'); ctx.drawImage(img, 0, 0, w, h);
+        const px = ctx.getImageData(0, 0, w, h).data;
+        onDone(gfx.texture({ w, h, format: 'rgba8', filter: 'linear', wrap: 'clamp', mips: false, data: new Uint8Array(px.buffer) }), w, h);
+      } catch (e) { console.warn('alpine bg:', e); if (onErr) onErr(); }
+    };
+    img.onerror = () => { if (onErr) onErr(); };
+    img.src = url;
+    return true;
+  }
+  V.loadAlpineBg = function () {
+    const st = typeof Course !== 'undefined' ? Course.style : '';
+    if (st === 'redrock') {
+      if (!V.redBgTex && !redBgLoading) { redBgLoading = true; if (!loadBgImg(REDROCK_BG_URL, (t, w, h) => { V.redBgTex = t; V.redBgW = w; V.redBgH = h; }, () => { redBgLoading = false; })) redBgLoading = false; }
+    } else if (st === 'alpine') {
+      if (!V.alpBgTex && !alpBgLoading) { alpBgLoading = true; if (!loadBgImg(TIANJI_BG_URL, (t, w, h) => { V.alpBgTex = t; V.alpBgW = w; V.alpBgH = h; }, () => { alpBgLoading = false; })) alpBgLoading = false; }
+    }
+  };
+  V.activeBgTex = () => (typeof Course !== 'undefined' && Course.style === 'redrock') ? V.redBgTex : V.alpBgTex;
+  V.activeBgSize = () => (typeof Course !== 'undefined' && Course.style === 'redrock') ? [V.redBgW || 2048, V.redBgH || 1143] : [V.alpBgW || 2048, V.alpBgH || 1143];
 
   function buildFar(W, H) {
     const A = new Uint8ClampedArray(W * H * 4), B = new Uint8ClampedArray(W * H * 4);
@@ -459,7 +609,7 @@ const Vista = (() => {
   // every frame, over the sky: the lit haze and the under-lit deck, the searchlights, the walls, the lamps. All additive, all behind
   // whatever the mountain puts in front (they are drawn at the far plane and tested against the scene's depth)
   V.drawLights = function (R) {
-    const L = V.lit; if (!litReady || !L.on) return;
+    const L = V.lit; if (!litReady || !L.on || (typeof Course !== 'undefined' && Course.alpine)) return;
     // nothing to do while the camera looks somewhere else
     const c = R.cam, th = Math.tan(c.fovY / 2), half = Math.atan(th * Math.hypot(1, R.W / R.H));
     if (c.fwd[0] * Math.sin(V.cityAz) - c.fwd[2] * Math.cos(V.cityAz) < Math.cos(Math.min(PI, half + 0.6))) return;
@@ -500,6 +650,7 @@ const Vista = (() => {
     if (opt.grab) V.farData = far;          // (for the next start to read back: 00e_cache.js)
     V.stats.ms = [Math.round(t1 - t0), Math.round(t2 - t1), Math.round(performance.now() - t2)]; V.stats.lightMs = Math.round(t3 - t2); V.stats.nLight = [V.nFace, V.nSpot, V.nBeam];
     V.ready = true;
+    if (typeof Course !== 'undefined' && Course.alpine) V.ensureAlpine();
   };
   // the shadows lengthen as the sun sinks: redo them when it has moved (in the background, a millisecond or so a frame; `now`: all at once)
   let job = null;

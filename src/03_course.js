@@ -78,7 +78,7 @@ const HREF_SLOPE = 0.36;        // reference plane removed from heights before t
 const TREE_CELL = 4.5;
 
 const Course = ((vn1, vn2, h2U) => {
-  const C = { seed: 261111, segs: [], feats: new Map(), mogK: 1, rockCap: 0, rich: false, lv: 'b', isl: 1 };
+  const C = { seed: 261111, style: 'hanyan', alpine: false, segs: [], feats: new Map(), mogK: 1, rockCap: 0, rich: false, lv: 'b', isl: 1 };
   // the shape of a mogul field (owner, 2026-11-14: are the bumps too tall and too close together? What do real ones look like?).
   // L: metres from one row of bumps to the next down the fall line; W: across; H: crest over trough of an average bump (big scales it
   // B0..B0+B1); Q: where in a row the crest stands (the rest is the short steep face below); R: how round the crown is; J: how far rows wander.
@@ -117,6 +117,9 @@ const Course = ((vn1, vn2, h2U) => {
   // from the course (terrain, trees, tracks, the game) has to be told: App.newMountain does all of that
   C.setSeed = function (n) {
     n = Math.floor(+n); if (n >= 1) C.seed = (n - 1) % 999999 + 1;
+    const mt = C.mountainBySeed ? C.mountainBySeed(C.seed) : null;
+    C.style = (mt && mt.style) || 'hanyan';
+    C.alpine = !!(mt && mt.alpine);
     KEY = hashU(C.seed) ^ hashU(HOME); KZ = Math.imul(KEY, 0x9e3779b1);
     C.segs = []; FEATS.clear(); chunks.clear(); integ.clear(); rng = RNG(FIRST ^ KEY); planned = 0; lastTypes = []; deck = []; pairs = [];
     nearbyCells.fill(undefined);
@@ -133,7 +136,9 @@ const Course = ((vn1, vn2, h2U) => {
   // Official mountains (id, seed, Chinese name, English name). Play opens on the first, 寒烟山. `released` ones are offered in 滑过的山;
   // a mountain the player has skied stays on their list too. A later mountain is another entry here.
   C.mountains = [
-    { id: 'hanyan', seed: HOME, zh: '寒烟山', en: 'Mount Cold Smoke', released: true },
+    { id: 'hanyan', seed: HOME, zh: '寒烟山', en: 'Mount Cold Smoke', style: 'hanyan', alpine: false, released: true },
+    { id: 'tianji', seed: 261126, zh: '天脊峰', en: 'Grand Crest', style: 'alpine', alpine: true, released: true },
+    { id: 'danya', seed: 261127, zh: '丹崖谷', en: 'Red Rock Crest', style: 'redrock', alpine: true, released: true },
   ];
   C.mountainBySeed = n => { const s = n == null ? C.seed : Math.floor(+n) || 0; return C.mountains.find(q => q.seed === s) || null; };
   C.mountainName = n => { const m = C.mountainBySeed(n); return m ? m.zh : ''; };

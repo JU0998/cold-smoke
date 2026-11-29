@@ -29,7 +29,7 @@ const GLB = (() => {
       lib: [SL.common, SL.fog, SL.shadow],
       buffers: BUFS,
       varyings: { wp: 'vec3f', nrm: 'vec3f', uv: 'vec2f' },
-      uniforms: { m0: 'vec4f', m1: 'vec4f', m2: 'vec4f', m3: 'vec4f', pbr: 'vec4f', base: 'vec4f' },
+      uniforms: { m0: 'vec4f', m1: 'vec4f', m2: 'vec4f', m3: 'vec4f', pbr: 'vec4f', base: 'vec4f', env: 'vec4f' },
       textures: { tAlb: '2d', tNrm: '2d', tOrm: '2d', tShadow: 'shadow', tSky: '2d' },
       vs: `fn vert(a: VIn) -> VOut {
         var v: VOut;
@@ -83,13 +83,15 @@ const GLB = (() => {
         let sunCol: vec3f = (kD * alb / 3.14159265 + specD) * U.sunCol.rgb * ndl * sh * 3.14159265;
 
         // Sky + Snow hemisphere IBL (diffuse + roughness-weighted specular reflection)
-        let amb: vec3f = U.ambSky.rgb * (0.5 + 0.5 * N.y) + U.ambGnd.rgb * (0.5 - 0.5 * N.y) * 1.25 + twiLight(N);
+        // Optional M.env (rgb = albedo lift, w = canyon snow-bounce fill) keeps backlit 3D cliff models luminous without affecting characters!
+        let amb: vec3f = U.ambSky.rgb * (0.5 + 0.5 * N.y) + U.ambGnd.rgb * (0.5 - 0.5 * N.y) * 1.25 + twiLight(N) + vec3f(0.55, 0.38, 0.32) * M.env.w * (0.55 + 0.45 * U.sunDir.w);
+        let albLit: vec3f = alb * M.env.rgb;
         let R: vec3f = reflect(-V, N);
         var env: vec3f = skyLut(normalize(vec3f(R.x, abs(R.y) * 0.9 + 0.02, R.z)));
         env = mix(env, vec3f(0.75, 0.80, 0.90) * (U.ambSky.rgb + U.sunCol.rgb * 0.35), smoothstep(0.05, -0.25, R.y));
         let Fenv: vec3f = f0 + (max(vec3f(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
         let specIBL: vec3f = env * Fenv * (1.0 - rough * 0.85) * ao;
-        var col: vec3f = sunCol + kD * alb * amb * ao + specIBL;
+        var col: vec3f = sunCol * M.env.rgb + kD * albLit * amb * ao + specIBL;
         col = applyFog(col, v.wp);
         o.color = vec4f(col, 1.0);
         return o;
@@ -276,14 +278,16 @@ const GLB = (() => {
     };
   }
 
-  function draw(model, worldMat, shadowTex, skyTex) {
+  const DEF_ENV = [1, 1, 1, 0];
+  function draw(model, worldMat, shadowTex, skyTex, envTint) {
     if (!model || !pbrPipe || !curGfx) return;
+    const ev = envTint || DEF_ENV;
     for (const p of model.parts) {
       if (!p.vb || !p.ib || !p.count) continue;
       const W = worldMat ? m4.mul(worldMat, p.localM) : p.localM;
       const cols = matCols(W);
       curGfx.draw(pbrPipe, {
-        u: { m0: cols.m0, m1: cols.m1, m2: cols.m2, m3: cols.m3, pbr: p.mat.pbr, base: p.mat.base },
+        u: { m0: cols.m0, m1: cols.m1, m2: cols.m2, m3: cols.m3, pbr: p.mat.pbr, base: p.mat.base, env: ev },
         tex: { tAlb: p.mat.tAlb, tNrm: p.mat.tNrm, tOrm: p.mat.tOrm, tShadow: shadowTex, tSky: skyTex },
         vb: [p.vb], ib: p.ib, count: p.count,
       });

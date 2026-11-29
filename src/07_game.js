@@ -1037,8 +1037,8 @@ const Game = (() => {
       vr = v[1] - gx * v[0] - gz * v[2];
       if (vr > -0.5) { let hm = 0; const T = Math.min(fl.rem || 0, 3); for (let t = 0; t <= T; t += 0.1) hm = Math.max(hm, P[1] + v[1] * t - 4.905 * t * t - Course.height(P[0] + v[0] * t, P[2] + v[2] * t, 0.5)); fl.Hpk = Math.max(fl.Hpk || 0, hm); }
     } else fl.Hpk = 0;
-    const dep = fl.on ? G.slowMo * 0.72 * Math.pow(smooth(1.4, 5.5, fl.Hpk || 0), 1.2) * smooth(0.8, 1.0, fl.pred) * fl.fresh : 0; if (fl.on) fl.dep = dep; else fl.since += dt;
-    const apex = Math.exp(-((vr / 3.2) ** 2));
+    const dep = fl.on ? G.slowMo * 0.215 * Math.pow(smooth(1.4, 5.5, fl.Hpk || 0), 1.2) * smooth(0.8, 1.0, fl.pred) * fl.fresh : 0; if (fl.on) fl.dep = dep; else fl.since += dt;
+    const apex = Math.exp(-((vr / 1.9) ** 2));
     const tsT = fl.on && S.crash <= 0 ? 1 - dep * apex * smooth(0.0, 0.15, fl.t) * smooth(0.10, 0.35, fl.rem) : 1;
     G.timeScale = clamp(spring(fl, 'ts', tsT, 20, dt / G.timeScale), 0.15, 1);          // (eased on the real clock, so a crash or an early landing brings time back without a jolt)
   }

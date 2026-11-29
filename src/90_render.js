@@ -64,7 +64,8 @@ const Render = (() => {
     Post.exposure = Sky.exposure * R.exposureBias; Post.flare = Sky.isMoon ? 0.55 : 1; Post.burst = Sky.isMoon ? 0.0 : 1; Post.ghosts = Sky.isMoon ? 0.25 : 1;
     G.set([...sun, Sky.milk], GOFF.sunDir); G.set([...Sky.sunCol, 260], GOFF.sunCol); G.set([...Sky.ambSky, Post.exposure], GOFF.ambSky); G.set([...Sky.ambGnd, state.drift != null ? state.drift : 1], GOFF.ambGnd);
     // haze: thin up here, pooling toward the cloud sea far below the camera
-    G.set([state.fogDensity != null ? state.fogDensity : 0.00016, 1 / 900, e[1] - 700, 9000], GOFF.fogA);
+    const fogD = (state.fogDensity != null ? state.fogDensity : 0.00016) * (typeof Course !== 'undefined' && Course.alpine ? 0.22 : 1);
+    G.set([fogD, 1 / 900, e[1] - 700, 9000], GOFF.fogA);
     G.set([R.W, R.H, 1 / R.W, 1 / R.H], GOFF.res);
     G.set([((o[0] % 1024) + 1024) % 1024, ((o[1] % 1024) + 1024) % 1024, ((o[2] % 1024) + 1024) % 1024, R.frame], GOFF.origin);
     G.set([state.speed || 0, state.lean || 0, dt, R.shadowRange], GOFF.misc);

@@ -77,7 +77,7 @@ async function boot(stage) {
   const own = async () => {
     await step(0.36, '立起天空');
     Render.init(gfx, canvas); Sky.init(gfx); Terrain.init(gfx); Post.init(gfx);
-    const skier = () => Skier.init(gfx), trees = () => { const t0 = performance.now(); Trees.init(gfx, hit && hit.trees, !!got); if (got) { got.trees = Trees.meshData; Trees.meshData = null; } Gates.init(gfx); if (DEV) console.log('trees', Math.round(performance.now() - t0) + 'ms', 'build ' + Math.round(TreeModel.buildMs) + 'ms', Math.round(Trees.stats.tris) + ' tris'); };
+    const skier = () => Skier.init(gfx), trees = () => { const t0 = performance.now(); Trees.init(gfx, hit && hit.trees, !!got); if (got) { got.trees = Trees.meshData; Trees.meshData = null; } Gates.init(gfx); if (typeof Cliffs !== 'undefined') Cliffs.init(gfx); if (DEV) console.log('trees', Math.round(performance.now() - t0) + 'ms', 'build ' + Math.round(TreeModel.buildMs) + 'ms', Math.round(Trees.stats.tris) + ' tris'); };
     // (with the threads the skier is being carved in one of them: the trees are planted first, and the body is taken in after)
     if (pre.skier) { await step(0.44, '种树'); trees(); Skier.adopt(await pre.skier); skier(); }
     else { skier(); if (!lazy) { await step(0.40, '林子里有鹿'); makeDeer(gfx); } await step(0.44, '种树'); trees(); }
@@ -108,10 +108,10 @@ async function boot(stage) {
   Render.passes.fx.push(R => Grains.fx(R));                             // (the crystals and clumps in the thrown snow, over its cloud)
   Render.passes.fx.push(R => Dust.fx(R));
   Game.onStep = (S, H) => Spray.onStep(S, H, App.t - (Game.t - Game.stepT));
-  Render.passes.shadow.push(() => { if (App.skierRoot) Skier.drawShadow(); Deer.drawShadow(); Trees.drawShadow(); });
+  Render.passes.shadow.push(R => { if (App.skierRoot) Skier.drawShadow(); Deer.drawShadow(); Trees.drawShadow(); if (typeof Cliffs !== 'undefined') Cliffs.drawShadow(R); });
   Render.passes.shadow.push(() => Gates.drawShadow());
   Render.passes.pre.push(R => Spray.pre(R)); Render.passes.pre.push(() => Tracks.pre());
-  Render.passes.opaque.push(R => { if (App.skierRoot) Skier.draw(R.shadowTex, Sky.lut); Deer.draw(R.shadowTex, Sky.lut); Trees.draw(R); });
+  Render.passes.opaque.push(R => { if (App.skierRoot) Skier.draw(R.shadowTex, Sky.lut); Deer.draw(R.shadowTex, Sky.lut); Trees.draw(R); if (typeof Cliffs !== 'undefined') Cliffs.draw(R); });
   Render.passes.opaque.push(R => Gates.draw(R));
   Render.passes.transparent.push(R => Clouds.draw(R)); Render.passes.transparent.push(R => Trees.drawGhost(R));
   Render.passes.transparent.push(R => Gates.drawOver(R));
@@ -394,6 +394,7 @@ App.newMountain = function (seed, now) {
   seed = Math.floor(+seed) >= 1 ? +seed : App.randomSeed();
   App.swap(() => {
     Course.setSeed(seed); if (Trees.reset) Trees.reset();
+    if (Course.alpine && typeof Vista !== 'undefined' && Vista.ensureAlpine) Vista.ensureAlpine();
     if (Deer.herd) { Deer.herd.length = 0; Deer.next = 36; } if (typeof Fauna !== 'undefined' && Fauna.reset) Fauna.reset();
     Game.reset();
   }, now);

@@ -70,6 +70,7 @@ const Clouds = (() => {
   // touches is built for that one bearing, and the city's is written into the sky shader. 寒烟山 keeps the sky it always had)
   if (typeof Variants !== 'undefined') Variants.def('vary', '远景随山变', [['a', '不变'], ['b', '每座山不同']], 'a');
   C.skyOf = function () {
+    if (typeof Course !== 'undefined' && Course.alpine) return [0.85, 0.48, 0.04];
     if (typeof Variants === 'undefined' || Variants.val.vary !== 'b' || typeof Course === 'undefined' || !Course.seed || Course.seed === 261111) return [0, 0, 0];
     const h = hashU(Course.seed * 7 + 31337);
     return [((h & 1023) / 1023 - 0.5) * 1.0, (((h >>> 10) & 1023) / 1023) * 0.65 - 0.15, (((h >>> 20) & 1023) / 1023 - 0.5) * 0.08];      // [clouds, nebula azimuth, nebula height] (rad)
@@ -176,7 +177,7 @@ const Clouds = (() => {
   // shader. n = (night, how strongly the moon lights the tops, thinning of the edges, -)
   C.night = { glow: 0.14, moon: 1.7, thin: 0.9 };
   function cityUp(c, az) {
-    const V = typeof Vista !== 'undefined' ? Vista : null, lt = Sky.lights || 0, g = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+    const V = typeof Vista !== 'undefined' ? Vista : null, lt = (typeof Course !== 'undefined' && Course.alpine) ? 0 : (Sky.lights || 0), g = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
     if (V && V.cores && V.famc && lt > 0.001) for (let j = 0; j < 3; j++) {
       const a = az + (j - 1) * c.w * 0.4, du = (a - V.cityAz) * V.cityDist;
       const town = Math.exp(-(((du + 200) / 5200) ** 2)) * V.lit.town * 1.4, col = [1.0 * town, 0.54 * town, 0.19 * town];
@@ -187,6 +188,7 @@ const Clouds = (() => {
   }
   C.draw = function (R) {
     if (!C.enabled || !C.baked) return;
+    if (typeof Course !== 'undefined' && Course.alpine && typeof Variants !== 'undefined' && Variants.val.alpbg === 'b' && typeof Vista !== 'undefined' && Vista.activeBgTex && Vista.activeBgTex()) return;
     C.time = R.time || 0;
     // (in heavy snow the fair-weather cumulus are lost in the overcast that rolls in over them: 05b_weather.js)
     const wx = typeof Weather !== 'undefined' ? 1 - Weather.kc : 1; if (wx < 0.003) return;

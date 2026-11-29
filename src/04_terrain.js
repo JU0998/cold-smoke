@@ -182,7 +182,7 @@ const Terrain = (() => {
     const desc = {
       name: 'terrain', lib, buffers: [{ attrs: [['ij', 'vec2f']] }],
       varyings: { wp: 'vec3f', uvn: 'vec4f', misc: 'vec4f', snw: 'vec4f' },
-      uniforms: Object.assign({ lv: 'vec4f', tc: 'vec4f', p: 'vec4f', pt: 'vec4f', pk: 'vec4f', tk: 'vec4f', tb: 'vec4f', sa0: 'vec4f', sa1: 'vec4f', sa2: 'vec4f', sb0: 'vec4f', sb1: 'vec4f', sb2: 'vec4f', la0: 'vec4f', la1: 'vec4f', lb0: 'vec4f', lb1: 'vec4f' }, SnowLook.uniformNames()),
+      uniforms: Object.assign({ lv: 'vec4f', tc: 'vec4f', p: 'vec4f', pt: 'vec4f', pk: 'vec4f', alp: 'vec4f', tk: 'vec4f', tb: 'vec4f', sa0: 'vec4f', sa1: 'vec4f', sa2: 'vec4f', sb0: 'vec4f', sb1: 'vec4f', sb2: 'vec4f', la0: 'vec4f', la1: 'vec4f', lb0: 'vec4f', lb1: 'vec4f' }, SnowLook.uniformNames()),
       textures: { tH: 'fetch', tHc: 'fetch', tN: '2d', tNc: '2d', tS: '2d', tSc: '2d', tSnow: '2d', tSnowF: '2d', tNoise: '2d', tDetail: '2d', tShadow: 'shadow', tSky: '2d', tSunTau: '2d', tTrk: '2d', tTrkL: '2d', tTrkF: '2d' },
       // (snw: the lie of the run here, for the kinds of snow of Variants 'snowr' b: 04b_snow.js)
       vs: TERRAIN_PATCH_VS + SNOW_VS_SSL + `fn vert(a: VIn) -> VOut { var v: VOut; var t: TerrV; if (M.p.y < -0.5) { t = patchVertex(a.ij); } else { t = terrainVertex(a.ij); } v.wp = t.wp; v.uvn = t.uvn; v.misc = vec4f(t.al, t.dy, 0.0, 0.0); v.snw = vec4f(0.0, 40.0, 0.0, 0.0); if (M.sn.z > 0.5) { v.snw = snowCourse(t.wp); } v.clip = U.viewProj * vec4f(t.wp, 1.0); return v; }`,
@@ -438,7 +438,7 @@ const Terrain = (() => {
   // with snow on every bench; c, the same with more of each wall bare. [blend toward bands, extra rock]
   const RockV = { a: [0, 0], b: [1, 0], c: [1, 0.06] };
   if (typeof Variants !== 'undefined') Variants.def('rock', '岩壁', [['a', '斑块'], ['b', '岩带'], ['c', '多岩']], 'b');
-  const uni = { lv: [0, 0, 0, 0], tc: [0, 0, 0, 0], p: [0, 0, 0, 0], pt: [0, 0, 0, 0], pk: [0, 0, 0, 0] }, uniS = { lv: uni.lv, tc: uni.tc, p: uni.p, pt: [0, 0, 0, 0], pk: [0, 0, 0, 0], tb: [0, 0, 0, 0] };   // (uniS: for the shadow map, which knows no patch)
+  const uni = { lv: [0, 0, 0, 0], tc: [0, 0, 0, 0], p: [0, 0, 0, 0], pt: [0, 0, 0, 0], pk: [0, 0, 0, 0], alp: [0, 0, 0, 0] }, uniS = { lv: uni.lv, tc: uni.tc, p: uni.p, pt: [0, 0, 0, 0], pk: [0, 0, 0, 0], tb: [0, 0, 0, 0] };   // (uniS: for the shadow map, which knows no patch)
   const rockV = () => RockV[typeof Variants !== 'undefined' && Variants.val.rock] || RockV.a;
   T.rockNow = () => { const rv = rockV(); uni.pt[0] = rv[0]; uni.pt[1] = rv[1]; }; T.rockNow();      // (at load, and for tests: no easing)
   function setLevelUniforms(L, origin) {
@@ -446,6 +446,7 @@ const Terrain = (() => {
     uni.lv[0] = c; uni.lv[1] = L.cx - origin[0] / c; uni.lv[2] = L.cz - origin[2] / c; uni.lv[3] = last ? 0 : 1;
     uni.tc[0] = L.cx & 255; uni.tc[1] = L.cz & 255; uni.tc[2] = last ? (L.cx & 255) : ((L.cx / 2) & 255); uni.tc[3] = last ? (L.cz & 255) : ((L.cz / 2) & 255);
     uni.p[0] = HREF_SLOPE * origin[2] - origin[1]; uni.p[1] = L.l; uni.p[2] = last ? 1 : 0.5; uni.p[3] = T.sheen;
+    uni.alp[0] = (typeof Course !== 'undefined' && Course.style === 'redrock') ? 2 : ((typeof Course !== 'undefined' && Course.alpine) ? 1 : 0);
     return Lc;
   }
   function ringFor(L) {
@@ -673,6 +674,39 @@ fn sparkLayer(wxz: vec2f, cell: vec2f, N: vec3f, Hh: vec3f, ja: vec2f, jb: vec2f
   return vec4f(tint, 1.0) * (pow(d, 380.0) * shape * shape);
 }
 fn snowSlope(t: vec4f) -> vec2f { let q: vec2f = t.xy * 2.0 - 1.0; return q * abs(q); }
+// Red Rock Crest (M.alp.x > 1.5): true 3D wall-space sandstone micro-relief heightfield.
+// Returns vec3f(height_m, crevice_ao, ledge_top) for sharp finite-difference normals + real directional micro-self-shadowing!
+fn rrRockEval(p: vec3f, dist: f32) -> vec3f {
+  // Fold 3D xz smoothly into a seamless wall-coordinate without 45-degree UV warping
+  let u1: f32 = p.x * 0.866 + p.z * 0.500;
+  let u2: f32 = p.z * 0.866 - p.x * 0.500;
+  let macroN: f32 = tex(tDetail, vec2f(u1 / 52.0 + 0.13, p.y / 28.0)).z;
+  let wyW: f32 = p.y + (macroN - 0.5) * 3.2;
+  // 1) Asymmetric stepped sedimentary sandstone beds (sharp horizontal shelf + recessed undercut underneath every bed!)
+  let bedP: f32 = wyW / 3.8;
+  let bedId: f32 = floor(bedP);
+  let bedF: f32 = bedP - bedId;
+  let bedStep: f32 = smoothstep(0.0, 0.18, bedF) * (1.0 - 0.35 * smoothstep(0.76, 1.0, bedF));
+  let bedDepth: f32 = 0.55 + 0.45 * fract(sin(bedId * 19.31 + 2.7) * 43758.5453);
+  // 2) Crisp vertical tectonic fracture joints that offset from bed to bed (real stacked sandstone block masonry!)
+  let jShift: f32 = fract(sin(bedId * 73.17 + 1.1) * 43758.5453) * 0.65;
+  let j1: f32 = abs(fract((u1 + u2 * 0.35) / 11.5 + jShift + (macroN - 0.5) * 0.16) - 0.5) * 2.0;
+  let j2: f32 = abs(fract((u2 - u1 * 0.35) / 6.2 - jShift * 0.7) - 0.5) * 2.0;
+  let vJoint: f32 = smoothstep(0.02, 0.16, j1) * (0.62 + 0.38 * smoothstep(0.02, 0.14, j2));
+  // 3) Medium angular fractured rock blocks & ridged facets (1 - abs(noise) gives sharp stone planes, NOT soft dirt!)
+  let cA: f32 = tex(tDetail, vec2f(u1 / 9.0 + 0.37, wyW / 7.5 + 0.19)).z;
+  let cB: f32 = tex(tDetail, vec2f(u2 / 4.2 + 0.61, wyW / 3.6 + 0.53)).z;
+  let ridgeA: f32 = 1.0 - abs(cA * 2.0 - 1.0);
+  let ridgeB: f32 = 1.0 - abs(cB * 2.0 - 1.0);
+  // 4) Fine weathered sandstone grain up close
+  let nearF: f32 = smoothstep(95.0, 10.0, dist);
+  let grit: f32 = tex(tSnowF, vec2f(u1 / 1.8 + 0.17, wyW / 1.4 + 0.41)).z;
+  // Combine into physical outward rock displacement (in metres)
+  let h: f32 = (bedStep * 0.95 * bedDepth + ridgeA * 0.58 + ridgeB * 0.28 + (grit - 0.5) * 0.14 * nearF) * (0.28 + 0.72 * vJoint);
+  let crevAO: f32 = saturate((0.32 + 0.68 * smoothstep(0.0, 0.20, bedF)) * (0.26 + 0.74 * vJoint) * (0.65 + 0.35 * ridgeA));
+  let ledgeTop: f32 = smoothstep(0.76, 0.94, bedF) * smoothstep(0.35, 0.65, bedDepth);
+  return vec3f(h, crevAO, ledgeTop);
+}
 // the lie of the rock: Course.strata term for term (p = world xz, y = world height, each known modulo 1024 m): uneven beds that swell and pinch
 fn strataAt(p: vec2f, y: f32) -> f32 {
   let k: f32 = 0.0061359232;
@@ -788,7 +822,15 @@ fn frag(v: VOut) -> FOut {
   // bench between them, broken where a couloir runs down or a bed makes no cliff, not a scatter of spots. How tall the cliff of a bed is
   // grows with the steepness of the face: past about 45 degrees snow cannot hold and only the benches stay white)
   var rk: vec3f = vec3f(0.0, 0.5, 0.0);       // (x: top of the band in the bed, y: its height, z: in the band)
-  if (M.pt.x > 0.001 && mnt > 0.001) {
+  if (M.alp.x > 1.5 && mnt > 0.001) {
+    // Red Rock Crest (Concept 5): pure slope-driven snowline! Every steep cliff face (Nc.y < 0.74) is 100% solid exposed terracotta sandstone
+    // even right beside the chute — ZERO vertical white snow curtains! Snow rests only on the chute floor, gentle base banks, and flat ledges.
+    let wy: f32 = wp.y + U.origin.y;
+    let driftN: f32 = tex(tDetail, vec2f((wxz.x + wxz.y) / 36.0, wy / 24.0)).z;
+    let edgeMask: f32 = smoothstep(0.006, 0.030, mnt);
+    let steepRock: f32 = smoothstep(0.78, 0.68, Nc.y + (driftN - 0.5) * 0.14);
+    rock = steepRock * edgeMask * (1.0 - smoothstep(0.04, 0.25, sm.w));
+  } else if (M.pt.x > 0.001 && mnt > 0.001) {
     let fr: f32 = fract(tau); let bed: f32 = floor(tau); let bm: f32 = bed - 16.0 * floor(bed / 16.0);      // (bm: the bed, as the shader knows it, mod 1024 m of height)
     // (whether a bed makes a cliff at all, and how tall, changes slowly along it: many beds hardly break the snow, a few stand out for a
     // kilometre; a strong bed next to a strong bed makes one great face)
@@ -828,14 +870,14 @@ fn frag(v: VOut) -> FOut {
   let sdir0: vec2f = normalize(L.xz + vec2f(1e-4, 0.0)); let tanE0: f32 = L.y / max(length(L.xz), 1e-3);
   let g1: vec2f = snowSlope(d1) * (0.81 * f1); let g2: vec2f = snowSlope(d2) * (0.81 * f2); let g3: vec2f = snowSlope(d3) * (0.5 * f3);
   var slope: vec2f = sm.xy + cs + g1 + g2 + g3;
-  slope += snowSlope(d1) * rock * 1.2;
+  if (M.alp.x < 1.5) { slope += snowSlope(d1) * rock * 1.2; }
   // --- (Variants 'snowr' b, 04b_snow.js) the groomed run: packed by a groomer on the run itself, where it is not a powder run or a ridge.
   // Its wind ripples planed off, and (snr6) the corduroy: ribs 3.2 cm apart down the run, rounded on top and creased between (shown only
   // where a pixel is a good deal smaller than a rib), and the lanes of its passes, 4.2 m wide, each laid a little differently, with a low
   // ridge where two meet
   var groom: f32 = 0.0; var lane: f32 = 1.0;
   let fu: f32 = abs(dpdx(v.snw.x)) + abs(dpdy(v.snw.x));       // (how far across the run a pixel reaches)
-  if (M.sg.x > 0.5 && M.sg.w < 1.5) {
+  if (M.sg.x > 0.5 && M.sg.w < 1.5 && M.alp.x < 1.5) {
     groom = (1.0 - smoothstep(-1.0, 6.0, abs(v.snw.x) - v.snw.y)) * (1.0 - smoothstep(0.02, 0.12, mnt)) * (1.0 - v.snw.z) * (1.0 - v.snw.w) * (1.0 - rock);
     slope -= (g1 * 0.6 + g2) * (0.85 * groom);
     let gk: f32 = groom * smoothstep(320.0, 60.0, dist);
@@ -1077,6 +1119,57 @@ fn frag(v: VOut) -> FOut {
     tone = mix(tone, vec3f(1.30, 0.97, 0.73), smoothstep(0.58, 0.70, bt));
     tone = mix(tone, vec3f(1.42, 1.37, 1.27), smoothstep(0.86, 0.95, bt));
     ra *= mix(vec3f(1.0), tone, M.pt.x);
+    // On Red Rock Crest (M.alp.x > 1.5), match Concept 5's warm dusty peach-terracotta / salmon-ochre sandstone
+    // (NOT brassy yellow, NOT dark crimson!) with chiseled angular rock facets, crisp crevices, and snow perched on sculpted ledges!
+    var rrFacetN: vec3f = vec3f(0.0);
+    var rrCrev: f32 = 1.0;
+    var rrLedgeSnow: f32 = 0.0;
+    var rrWallN: vec3f = Nm;
+    var rrMicroSh: f32 = 1.0;
+    if (M.alp.x > 1.5) {
+      let wy: f32 = wp.y + U.origin.y;
+      let p3: vec3f = vec3f(wxz.x, wy, wxz.y);
+      // Tangent frame on the cliff wall (T = horizontal along wall, B = vertical up wall)
+      let T: vec3f = normalize(vec3f(-Nm.z, 0.0, Nm.x + 1e-4));
+      let B: vec3f = normalize(cross(Nm, T));
+      // Evaluate 3D sandstone relief + finite-difference derivatives for RAZOR-SHARP 3D rock normals!
+      let eps: f32 = clamp(dist * 0.0045, 0.08, 0.65);
+      let r0: vec3f = rrRockEval(p3, dist);
+      let rT: vec3f = rrRockEval(p3 + T * eps, dist);
+      let rB: vec3f = rrRockEval(p3 + B * eps, dist);
+      let dT: f32 = (rT.x - r0.x) / eps;
+      let dB: f32 = (rB.x - r0.x) / eps;
+      // Strong physical normal tilt from actual rock displacement (crisp stone ledges, bevelled joints, chipped facets!)
+      rrWallN = normalize(Nm - T * clamp(dT * 1.35, -2.4, 2.4) - B * clamp(dB * 1.35, -2.4, 2.4));
+      rrCrev = r0.y;
+      // REAL PER-PIXEL MICRO-SELF-SHADOWING: march 2 steps toward the sun along the cliff surface!
+      // Every horizontal sandstone overhang & vertical rock rib casts a crisp real 3D shadow onto the stone below!
+      let lT: f32 = dot(L, T); let lB: f32 = dot(L, B); let lN: f32 = max(dot(L, Nm), 0.12);
+      let stepDir: vec3f = T * lT + B * lB;
+      let rS1: f32 = rrRockEval(p3 + stepDir * 0.55, dist).x - r0.x - lN * 0.42;
+      let rS2: f32 = rrRockEval(p3 + stepDir * 1.45, dist).x - r0.x - lN * 1.05;
+      rrMicroSh = 1.0 - 0.78 * saturate(max(rS1 * 1.8, rS2 * 1.2));
+      // Stratified sandstone mineral palette + weathered bright edge-wear along outer rock corners!
+      let u1: f32 = p3.x * 0.866 + p3.z * 0.500;
+      let sVar: vec4f = tex(tDetail, vec2f(u1 / 48.0 + 0.21, wy / 11.0));
+      let sGrit: vec4f = tex(tSnowF, vec2f(u1 / 1.6 + 0.11, wy / 1.3 + 0.37));
+      let gritFade: f32 = smoothstep(110.0, 10.0, dist);
+      let bandH: f32 = saturate(sVar.z * 0.58 + r0.x * 0.28);
+      var terr: vec3f = mix(vec3f(0.42, 0.175, 0.098), vec3f(0.85, 0.43, 0.225), bandH);
+      // Mineral strata diversity: pale buff-ochre sandstone beds + iron-rich rust streaks
+      terr = mix(terr, vec3f(0.94, 0.64, 0.42), smoothstep(0.64, 0.86, sVar.w) * 0.42);
+      // Edge wear: exposed convex rock ribs & ledge lips weather slightly paler/warmer (instant 3D readability even in shadow!)
+      let edgeWear: f32 = smoothstep(0.75, 1.35, r0.x);
+      terr = mix(terr, vec3f(0.96, 0.62, 0.40), edgeWear * 0.26);
+      let grain: f32 = 1.0 + (sGrit.z - 0.5) * 0.24 * gritFade;
+      ra = terr * grain * (0.36 + 0.64 * rrCrev);
+      // Crisp white snow perched on upward-facing macro ledges AND thin wind-packed snow ribbons on strong horizontal rock shelves!
+      let ledgeMask: f32 = smoothstep(0.58, 0.67, Nm.y + (sVar.y - 0.5) * 0.14) + smoothstep(0.32, 0.46, rrWallN.y) * r0.z * 0.88;
+      rrLedgeSnow = saturate(ledgeMask) * (1.0 - frock);
+    } else if (M.alp.x > 0.5) {
+      let gran: vec3f = mix(vec3f(0.010, 0.011, 0.014), vec3f(0.034, 0.036, 0.042), lay) * (0.72 + 0.55 * e1.z);
+      ra = mix(ra, gran, 0.96);
+    }
     // each bed weathers back a little further than its neighbour: steps across the face that catch the low sun
     let tdir: vec3f = vec3f(0.0, 1.0, 0.0) - N * N.y;
     // (bands, b/c: every thin bed in a band is a step, its top weathered round and turned up to the sky and the sun, its foot cut back
@@ -1086,7 +1179,8 @@ fn frag(v: VOut) -> FOut {
     let fr: f32 = fract(tau); let fs: f32 = fract(tau * 7.0 + 0.75 * sin(tau * 6.2831853 + sa.x * 3.0) + (sa.x - 0.5) * 0.9);
     let saw: f32 = (smoothstep(0.0, 0.85, fs) - smoothstep(0.85, 1.0, fs)) * 2.0 - 1.0;
     let ov: f32 = smoothstep(rk.x - 0.10 * rk.y - 0.045, rk.x - 0.015, fr) * (1.0 - smoothstep(rk.x - 0.012, rk.x + 0.01, fr)) * M.pt.x * (1.0 - frock);
-    let Nr: vec3f = normalize(N - tdir * mix((sa.y - 0.5) * 1.6 + (sb.y - 0.5) * 1.2, -0.9 * saw + (sa.y - 0.5) * 0.6 - 1.4 * ov, M.pt.x));
+    let NrBase: vec3f = normalize(N - tdir * mix((sa.y - 0.5) * 1.6 + (sb.y - 0.5) * 1.2, -0.9 * saw + (sa.y - 0.5) * 0.6 - 1.4 * ov, M.pt.x));
+    let Nr: vec3f = select(NrBase, rrWallN, M.alp.x > 1.5);
     // a face is not one dark stain: snow lies along the lip of every thin bed (white lines across it, broken where the bed is poor), the
     // rock under each lip is in its shadow, and cracks run down through the beds
     let near: f32 = smoothstep(1100.0, 420.0, dist);
@@ -1094,19 +1188,40 @@ fn frag(v: VOut) -> FOut {
     let lip: f32 = smoothstep(0.80, 0.90, fb) * smoothstep(0.38, 0.56, sb.x + (e1.z - 0.5) * 0.45) * near;
     let under: f32 = smoothstep(0.52, 0.72, fb) * (1.0 - smoothstep(0.80, 0.86, fb)) * near;
     let ck: f32 = tex(tDetail, vec2f((wxz.x + wxz.y) / 43.0, tau * 0.55 + 0.19)).z;
-    ra *= (1.0 - 0.42 * under) * (1.0 - 0.45 * smoothstep(0.36, 0.27, ck) * near);
-    ra *= (1.0 + 0.25 * M.pt.x) * (1.0 - 0.6 * ov);
+    if (M.alp.x < 1.5) {
+      ra *= (1.0 - 0.42 * under) * (1.0 - 0.45 * smoothstep(0.36, 0.27, ck) * near);
+      ra *= (1.0 + 0.25 * M.pt.x) * (1.0 - 0.6 * ov);
+    }
     // (a boulder or a drop out on the run: weathered granite, lighter than the beds of the walls, with no bench above to shade it)
-    ra = mix(ra, vec3f(0.17, 0.16, 0.15) * (0.6 + 0.8 * e1.z) * (0.7 + 0.6 * lay), frock * 0.8);
-    let rc: vec3f = ra * (U.sunCol.rgb * saturate(dot(Nr, L)) * sh * (1.0 - 0.85 * ov) + (U.ambSky.rgb * (1.3 + 0.8 * Nr.y) + U.ambGnd.rgb * (0.50 - 0.45 * Nr.y) + fill * 1.5 + twiLight(Nr)) * ao * (1.0 - 0.6 * ov));
-    col = mix(col, rc, rock * (1.0 - 0.9 * lip));
+    let alpK: f32 = step(0.5, M.alp.x);
+    let bldCol: vec3f = select(mix(vec3f(0.17, 0.16, 0.15), vec3f(0.038, 0.040, 0.046), alpK), vec3f(0.52, 0.26, 0.13), M.alp.x > 1.5);
+    ra = mix(ra, bldCol * (0.6 + 0.8 * e1.z) * (0.7 + 0.6 * lay), frock * 0.8);
+    let rFill: f32 = mix(1.5, 0.35, alpK);
+    let rAmbK: f32 = select(mix(1.0, 0.55, alpK), 0.42, M.alp.x > 1.5);
+    // Clean dusty rose-plum / warm coral canyon bounce in red-rock shadows (matches Concept 5's crisp warm-sun vs rose-plum shadow contrast!)
+    let canyonBounce: vec3f = select(vec3f(0.0), vec3f(0.46, 0.24, 0.22) * (0.58 + 0.42 * U.sunDir.w) * (0.50 + 0.50 * rrCrev), M.alp.x > 1.5);
+    let ovK: f32 = select(ov, 0.0, M.alp.x > 1.5);
+    // On Red Rock Crest, use clean macro shadow * REAL per-pixel rock micro-self-shadowing (rrMicroSh),
+    // plus strong directional sky-hemisphere & snow-bounce contrast so shaded cliffs stay deeply sculptural in 3D!
+    let rockSh: f32 = select(sh, shadowSoft(wp, 0.00001) * far * rrMicroSh, M.alp.x > 1.5);
+    let rSpec: f32 = select(0.0, pow(saturate(dot(Nr, Hh)), 22.0) * 0.09 * rockSh * rrCrev, M.alp.x > 1.5);
+    let rrSkyHem: vec3f = U.ambSky.rgb * (0.35 + 1.45 * saturate(Nr.y)) * rAmbK;
+    let rrSnowBounce: vec3f = U.ambGnd.rgb * (0.55 + 0.55 * saturate(-Nr.y)) * rAmbK;
+    let rAmbTerm: vec3f = select(
+      U.ambSky.rgb * (1.3 + 0.8 * Nr.y) * rAmbK + U.ambGnd.rgb * (0.50 - 0.45 * Nr.y) * rAmbK,
+      (rrSkyHem + rrSnowBounce) * (0.35 + 0.65 * rrCrev),
+      M.alp.x > 1.5
+    );
+    let rc: vec3f = ra * (U.sunCol.rgb * saturate(dot(Nr, L)) * rockSh * (1.0 - 0.85 * ovK) + (rAmbTerm + fill * rFill + twiLight(Nr) + canyonBounce) * ao * (1.0 - 0.6 * ovK)) + U.sunCol.rgb * rSpec;
+    col = mix(col, rc, rock * (1.0 - select(0.9 * lip, rrLedgeSnow * 0.96, M.alp.x > 1.5)));
   }
   // distant forest reads as a dark speckled carpet with long shadows
   let carpet: f32 = sm.w * smoothstep(390.0, 470.0, dist);
   if (carpet > 0.001) {
     let sp2: f32 = tex(tNoise, wxz / 61.0).z * 0.5 + d1.z * 0.5;
     let k: f32 = smoothstep(0.30, 0.62, sp2 * (0.55 + sm.w));
-    let fc: vec3f = mix(vec3f(0.035, 0.07, 0.06), vec3f(0.25, 0.30, 0.36), 0.35) * (U.sunCol.rgb * 0.35 + amb);
+    let fc0: vec3f = mix(vec3f(0.035, 0.07, 0.06), vec3f(0.25, 0.30, 0.36), 0.35);
+    let fc: vec3f = mix(fc0, vec3f(0.012, 0.022, 0.020), step(0.5, M.alp.x)) * (U.sunCol.rgb * 0.35 + amb * mix(1.0, 0.55, step(0.5, M.alp.x)));
     col = mix(col, fc, k * carpet * 0.85);
   }
   // the blowing snow itself: the same snow as the slope, in the air, lit by the same sun and sky, a little brighter toward the sun where
@@ -1136,7 +1251,16 @@ fn frag(v: VOut) -> FOut {
       col += ll * (mix(albedo, vec3f(0.16, 0.15, 0.14), rock) * (nl * trW * lk) + sl.rgb * (26.0 * U.fx.y * spFade * (1.0 - rock)));
     }
   }
-  col = applyFog(col, wp);
+  if (M.alp.x > 0.5) {
+    // On Grand Crest, skip the cloud-sea exponential height fog that washes out the far U-valley walls into pale chalky grey;
+    // use crisp, light high-altitude alpine air perspective instead (full fog still engages in heavy snow via U.twi.w).
+    let af: f32 = saturate(dist / 24000.0) * 0.35 + fogAmount(wp) * U.twi.w;
+    let vd: vec3f = -V;
+    let hd: vec3f = normalize(vec3f(vd.x, max(vd.y, -0.02) * 0.4 + 0.03, vd.z));
+    col = mix(col, skyLut(hd), saturate(af));
+  } else {
+    col = applyFog(col, wp);
+  }
   o.color = vec4f(col, 1.0);
   return o;
 }
